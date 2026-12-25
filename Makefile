@@ -1,19 +1,17 @@
 # ==========================================
-# Laravel PHP-FPM Httpd Socket (Boilerplate)
+# Laravel + PHP-FPM + Apache (Unix Socket) (Boilerplate)
 # ==========================================
 
 .PHONY: \
-	help check-files check-files-prod \
-	up up-prod down down-prod restart build rebuild rebuild-prod \
-	logs logs-prod logs-php logs-php-prod logs-postgres logs-postgres-prod logs-pgadmin logs-node logs-redis logs-redis-prod logs-queue logs-queue-prod logs-scheduler logs-scheduler-prod logs-httpd logs-httpd-prod \
-	status \
-	shell-php shell-php-prod shell-node shell-postgres shell-postgres-prod shell-redis shell-redis-prod shell-queue shell-queue-prod shell-scheduler shell-scheduler-prod shell-httpd shell-httpd-prod \
-	setup install-deps \
-	composer-install composer-update composer-require \
-	npm-install npm-dev npm-build \
-	artisan composer migrate rollback fresh tinker test-php test-coverage \
-	permissions cleanup-httpd info validate \
-	clean clean-all dev-reset clean-prod clean-all-prod prod-reset
+	help check-files check-files-prod up up-prod down down-prod restart build build-prod rebuild \
+	rebuild-prod logs logs-prod logs-app logs-app-prod logs-node logs-ssr-prod logs-apache \
+	logs-apache-prod logs-queue logs-queue-prod logs-scheduler logs-scheduler-prod logs-migrate-prod \
+	logs-postgres logs-postgres-prod logs-redis logs-redis-prod logs-pgadmin status status-prod shell \
+	shell-prod shell-node shell-apache shell-apache-prod shell-queue shell-queue-prod shell-scheduler \
+	shell-scheduler-prod shell-postgres shell-postgres-prod shell-redis shell-redis-prod setup key \
+	composer-install composer-update composer-require composer artisan tinker npm-install npm-require \
+	npm-build npm migrate migrate-status rollback fresh test test-coverage lint permissions info \
+	validate clean clean-all dev-reset clean-prod clean-all-prod prod-reset
 
 # Цвета для вывода
 YELLOW=\033[0;33m
@@ -23,57 +21,59 @@ NC=\033[0m
 
 # Переменные Compose
 COMPOSE = docker compose -f docker-compose.yml
-COMPOSE_PROD = docker compose --env-file .env.production -f docker-compose.prod.local.yml
+COMPOSE_PROD = docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.prod.local.yml
 
-HTTPD_PORT := $(shell grep '^HTTPD_PORT=' .env 2>/dev/null | cut -d '=' -f 2- | tr -d '[:space:]')
-ifeq ($(HTTPD_PORT),)
-HTTPD_PORT := 80
-endif
+# Прочитать значение из env-файла: $(call env,ФАЙЛ,ПЕРЕМЕННАЯ,ПО УМОЛЧАНИЮ)
+env = $(or $(shell grep '^$(2)=' $(1) 2>/dev/null | cut -d '=' -f 2- | tr -d '[:space:]'),$(3))
+
+# Проверить адрес: $(call check,НАЗВАНИЕ,АДРЕС)
+check = printf "$(1) ($(2)): "; curl -s -o /dev/null -w "%{http_code}" --fail $(2) && printf " $(GREEN)✓$(NC)\n" || printf " $(RED)✗$(NC)\n"
+
+APP_PORT := $(call env,.env,APP_PORT,8050)
+VITE_PORT := $(call env,.env,VITE_PORT,5173)
+PGADMIN_PORT := $(call env,.env,PGADMIN_PORT,8080)
+DB_FORWARD_PORT := $(call env,.env,DB_FORWARD_PORT,5432)
+REDIS_FORWARD_PORT := $(call env,.env,REDIS_FORWARD_PORT,6379)
+APP_PORT_PROD := $(call env,.env.production,APP_PORT,8050)
 
 # Сервисы (имена сервисов из compose-файлов)
-PHP_SERVICE=laravel-php-apache-uds
-HTTPD_SERVICE=laravel-apache-uds
+SERVER_SERVICE=laravel-apache-uds
+APP_SERVICE=laravel-php-apache-uds
+NODE_SERVICE=laravel-node-apache-uds
+SSR_SERVICE=laravel-ssr-apache-uds
+QUEUE_SERVICE=laravel-queue-apache-uds
+SCHEDULER_SERVICE=laravel-scheduler-apache-uds
+MIGRATE_SERVICE=laravel-migrate-apache-uds
 POSTGRES_SERVICE=laravel-postgres-apache-uds
 REDIS_SERVICE=laravel-redis-apache-uds
 PGADMIN_SERVICE=laravel-pgadmin-apache-uds
-NODE_SERVICE=laravel-node-apache-uds
-QUEUE_SERVICE=laravel-queue-apache-uds
-SCHEDULER_SERVICE=laravel-scheduler-apache-uds
 
 help: ## Показать справку
-	@echo "$(YELLOW)Laravel PHP-FPM and Httpd Docker Boilerplate with Unix Socket$(NC)"
+	@printf "$(YELLOW)Laravel + PHP-FPM + Apache (Unix Socket)$(NC)\n"
 	@echo "======================================"
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "$(GREEN)%-20s$(NC) %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "$(GREEN)%-22s$(NC) %s\n", $$1, $$2}'
 
 check-files: ## Проверить наличие всех необходимых файлов
-	@echo "$(YELLOW)Проверка файлов конфигурации...$(NC)"
-	@test -f docker-compose.yml || (echo "$(RED)✗ docker-compose.yml не найден$(NC)" && exit 1)
-	@test -f docker-compose.prod.yml || (echo "$(RED)✗ docker-compose.prod.yml не найден$(NC)" && exit 1)
-	@test -f .env || (echo "$(RED)✗ .env не найден. Убедитесь, что вы настроили проект Laravel$(NC)" && exit 1)
-	@test -f docker/php.Dockerfile || (echo "$(RED)✗ docker/php.Dockerfile не найден$(NC)" && exit 1)
-	@test -f docker/httpd.Dockerfile || (echo "$(RED)✗ docker/httpd.Dockerfile не найден$(NC)" && exit 1)
-	@test -f docker/php/php.ini || (echo "$(RED)✗ docker/php/php.ini не найден$(NC)" && exit 1)
-	@test -f docker/php/www.conf || (echo "$(RED)✗ docker/php/www.conf не найден$(NC)" && exit 1)
-	@test -f docker/httpd/conf/httpd.conf || (echo "$(RED)✗ docker/httpd/conf/httpd.conf не найден$(NC)" && exit 1)
-	@echo "$(GREEN)✓ Все файлы на месте$(NC)"
+	@test -f docker-compose.yml || (printf "$(RED)✗ docker-compose.yml не найден$(NC)\n" && exit 1)
+	@test -f artisan || (printf "$(RED)✗ artisan не найден. Выполните шаг 1 из SETUP.md$(NC)\n" && exit 1)
+	@test -f docker/Dockerfile || (printf "$(RED)✗ docker/Dockerfile не найден. Выполните шаг 2 из SETUP.md$(NC)\n" && exit 1)
+	@test -f .env || (printf "$(RED)✗ .env не найден. Создайте его: cp .env.example .env$(NC)\n" && exit 1)
+	@printf "$(GREEN)✓ Все файлы на месте$(NC)\n"
 
-check-files-prod: ## Проверить наличие файлов для prod
-	@echo "$(YELLOW)Проверка файлов конфигурации...$(NC)"
-	@test -f docker-compose.prod.local.yml || (echo "$(RED)✗ docker-compose.prod.local.yml не найден$(NC)" && exit 1)
-	@test -f .env.production || (echo "$(RED)✗ .env.production не найден. Создайте его из .env.production.example$(NC)" && exit 1)
-	@test -f docker/php.Dockerfile || (echo "$(RED)✗ docker/php.Dockerfile не найден$(NC)" && exit 1)
-	@test -f docker/httpd.Dockerfile || (echo "$(RED)✗ docker/httpd.Dockerfile не найден$(NC)" && exit 1)
-	@test -f docker/php/php.prod.ini || (echo "$(RED)✗ docker/php/php.prod.ini не найден$(NC)" && exit 1)
-	@test -f docker/httpd/conf/httpd.conf || (echo "$(RED)✗ docker/httpd/conf/httpd.conf не найден$(NC)" && exit 1)
-	@echo "$(GREEN)✓ Все файлы на месте$(NC)"
+check-files-prod: ## Проверить наличие файлов для production
+	@test -f docker-compose.prod.yml || (printf "$(RED)✗ docker-compose.prod.yml не найден$(NC)\n" && exit 1)
+	@test -f docker-compose.prod.local.yml || (printf "$(RED)✗ docker-compose.prod.local.yml не найден$(NC)\n" && exit 1)
+	@test -f docker/Dockerfile || (printf "$(RED)✗ docker/Dockerfile не найден$(NC)\n" && exit 1)
+	@test -f .env.production || (printf "$(RED)✗ .env.production не найден. Создайте его: cp .env.production.example .env.production$(NC)\n" && exit 1)
+	@printf "$(GREEN)✓ Все файлы на месте$(NC)\n"
 
 up: check-files ## Запустить контейнеры (Dev)
 	$(COMPOSE) up -d
-	@echo "$(GREEN)✓ Проект запущен на http://localhost:$(HTTPD_PORT)$(NC)"
+	@printf "$(GREEN)✓ Проект запущен на http://localhost:$(APP_PORT)$(NC)\n"
 
-up-prod: check-files-prod ## Запустить контейнеры (Prod)
-	$(COMPOSE_PROD) up -d
-	@echo "$(GREEN)✓ Проект (Prod) запущен$(NC)"
+up-prod: check-files-prod ## Собрать и запустить контейнеры (Prod)
+	$(COMPOSE_PROD) up -d --build
+	@printf "$(GREEN)✓ Проект (Prod) запущен на http://localhost:$(APP_PORT_PROD)$(NC)\n"
 
 down: ## Остановить контейнеры
 	$(COMPOSE) down
@@ -87,29 +87,53 @@ restart: ## Перезапустить контейнеры
 build: ## Собрать образы (Dev)
 	$(COMPOSE) build
 
+build-prod: ## Собрать образы (Prod)
+	$(COMPOSE_PROD) build
+
 rebuild: ## Пересобрать образы без кэша (Dev)
 	$(COMPOSE) build --no-cache
 
 rebuild-prod: ## Пересобрать prod образы без кэша
 	$(COMPOSE_PROD) build --no-cache
 
-logs: ## Показать логи
+logs: ## Показать логи всех сервисов
 	$(COMPOSE) logs -f
 
 logs-prod: ## Показать логи всех сервисов (Prod)
 	$(COMPOSE_PROD) logs -f
 
-logs-php: ## Просмотр логов PHP-FPM
-	$(COMPOSE) logs -f $(PHP_SERVICE)
+logs-app: ## Просмотр логов приложения
+	$(COMPOSE) logs -f $(APP_SERVICE)
 
-logs-php-prod: ## Просмотр логов PHP-FPM (Prod)
-	$(COMPOSE_PROD) logs -f $(PHP_SERVICE)
+logs-app-prod: ## Просмотр логов приложения (Prod)
+	$(COMPOSE_PROD) logs -f $(APP_SERVICE)
 
-logs-httpd: ## Просмотр логов Httpd
-	$(COMPOSE) logs -f $(HTTPD_SERVICE)
+logs-node: ## Просмотр логов Node.js (Vite)
+	$(COMPOSE) logs -f $(NODE_SERVICE)
 
-logs-httpd-prod: ## Просмотр логов Httpd (Prod)
-	$(COMPOSE_PROD) logs -f $(HTTPD_SERVICE)
+logs-ssr-prod: ## Просмотр логов SSR для Inertia (Prod)
+	$(COMPOSE_PROD) logs -f $(SSR_SERVICE)
+
+logs-apache: ## Просмотр логов Apache
+	$(COMPOSE) logs -f $(SERVER_SERVICE)
+
+logs-apache-prod: ## Просмотр логов Apache (Prod)
+	$(COMPOSE_PROD) logs -f $(SERVER_SERVICE)
+
+logs-queue: ## Просмотр логов очереди
+	$(COMPOSE) logs -f $(QUEUE_SERVICE)
+
+logs-queue-prod: ## Просмотр логов очереди (Prod)
+	$(COMPOSE_PROD) logs -f $(QUEUE_SERVICE)
+
+logs-scheduler: ## Просмотр логов планировщика
+	$(COMPOSE) logs -f $(SCHEDULER_SERVICE)
+
+logs-scheduler-prod: ## Просмотр логов планировщика (Prod)
+	$(COMPOSE_PROD) logs -f $(SCHEDULER_SERVICE)
+
+logs-migrate-prod: ## Просмотр логов миграций (Prod)
+	$(COMPOSE_PROD) logs -f $(MIGRATE_SERVICE)
 
 logs-postgres: ## Просмотр логов PostgreSQL
 	$(COMPOSE) logs -f $(POSTGRES_SERVICE)
@@ -117,234 +141,193 @@ logs-postgres: ## Просмотр логов PostgreSQL
 logs-postgres-prod: ## Просмотр логов PostgreSQL (Prod)
 	$(COMPOSE_PROD) logs -f $(POSTGRES_SERVICE)
 
-logs-pgadmin: ## Просмотр логов pgAdmin
-	$(COMPOSE) logs -f $(PGADMIN_SERVICE)
-
-logs-node: ## Просмотр логов Node (HMR)
-	$(COMPOSE) logs -f $(NODE_SERVICE)
-
 logs-redis: ## Просмотр логов Redis
 	$(COMPOSE) logs -f $(REDIS_SERVICE)
 
 logs-redis-prod: ## Просмотр логов Redis (Prod)
 	$(COMPOSE_PROD) logs -f $(REDIS_SERVICE)
 
-logs-queue: ## Просмотр логов Queue Worker
-	$(COMPOSE) logs -f $(QUEUE_SERVICE)
-
-logs-queue-prod: ## Просмотр логов Queue Worker (Prod)
-	$(COMPOSE_PROD) logs -f $(QUEUE_SERVICE)
-
-logs-scheduler: ## Просмотр логов Scheduler
-	$(COMPOSE) logs -f $(SCHEDULER_SERVICE)
-
-logs-scheduler-prod: ## Просмотр логов Scheduler (Prod)
-	$(COMPOSE_PROD) logs -f $(SCHEDULER_SERVICE)
+logs-pgadmin: ## Просмотр логов pgAdmin
+	$(COMPOSE) logs -f $(PGADMIN_SERVICE)
 
 status: ## Статус контейнеров
 	$(COMPOSE) ps
 
-shell-php: ## Войти в контейнер PHP
-	$(COMPOSE) exec $(PHP_SERVICE) sh
+status-prod: ## Статус контейнеров (Prod)
+	$(COMPOSE_PROD) ps -a
 
-shell-php-prod: ## Войти в контейнер PHP (Prod)
-	$(COMPOSE_PROD) exec $(PHP_SERVICE) sh
+shell: ## Войти в контейнер приложения
+	$(COMPOSE) exec $(APP_SERVICE) sh
 
-shell-httpd: ## Подключиться к контейнеру Httpd
-	$(COMPOSE) exec $(HTTPD_SERVICE) sh
+shell-prod: ## Войти в контейнер приложения (Prod)
+	$(COMPOSE_PROD) exec $(APP_SERVICE) sh
 
-shell-httpd-prod: ## Подключиться к контейнеру Httpd (Prod)
-	$(COMPOSE_PROD) exec $(HTTPD_SERVICE) sh
-
-shell-node: ## Подключиться к контейнеру Node
+shell-node: ## Войти в контейнер Node.js
 	$(COMPOSE) exec $(NODE_SERVICE) sh
 
-shell-queue: ## Войти в контейнер Queue Worker
+shell-apache: ## Войти в контейнер Apache
+	$(COMPOSE) exec $(SERVER_SERVICE) sh
+
+shell-apache-prod: ## Войти в контейнер Apache (Prod)
+	$(COMPOSE_PROD) exec $(SERVER_SERVICE) sh
+
+shell-queue: ## Войти в контейнер очереди
 	$(COMPOSE) exec $(QUEUE_SERVICE) sh
 
-shell-queue-prod: ## Войти в контейнер Queue Worker (Prod)
+shell-queue-prod: ## Войти в контейнер очереди (Prod)
 	$(COMPOSE_PROD) exec $(QUEUE_SERVICE) sh
 
-shell-scheduler: ## Войти в контейнер Scheduler
+shell-scheduler: ## Войти в контейнер планировщика
 	$(COMPOSE) exec $(SCHEDULER_SERVICE) sh
 
-shell-scheduler-prod: ## Войти в контейнер Scheduler (Prod)
+shell-scheduler-prod: ## Войти в контейнер планировщика (Prod)
 	$(COMPOSE_PROD) exec $(SCHEDULER_SERVICE) sh
 
 shell-postgres: ## Подключиться к PostgreSQL CLI
-	@echo "$(YELLOW)Подключение к базе...$(NC)"
-	@DB_USER=$$(grep '^DB_USERNAME=' .env | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	DB_NAME=$$(grep '^DB_DATABASE=' .env | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	$(COMPOSE) exec $(POSTGRES_SERVICE) psql -U $$DB_USER -d $$DB_NAME
+	$(COMPOSE) exec $(POSTGRES_SERVICE) sh -c 'PGPASSWORD="$$POSTGRES_PASSWORD" psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 shell-postgres-prod: ## Подключиться к PostgreSQL CLI (Prod)
-	@echo "$(YELLOW)Подключение к базе (Prod)...$(NC)"
-	@DB_USER=$$(grep '^DB_USERNAME=' .env.production | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	DB_NAME=$$(grep '^DB_DATABASE=' .env.production | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	$(COMPOSE_PROD) exec $(POSTGRES_SERVICE) psql -U $$DB_USER -d $$DB_NAME
+	$(COMPOSE_PROD) exec $(POSTGRES_SERVICE) sh -c 'PGPASSWORD="$$POSTGRES_PASSWORD" psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 shell-redis: ## Подключиться к Redis CLI
-	@echo "$(YELLOW)Подключение к Redis...$(NC)"
-	@REDIS_PASSWORD=$$(grep '^REDIS_PASSWORD=' .env 2>/dev/null | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	if [ -n "$$REDIS_PASSWORD" ]; then \
-		$(COMPOSE) exec $(REDIS_SERVICE) redis-cli -a "$$REDIS_PASSWORD" ping; \
-	else \
-		$(COMPOSE) exec $(REDIS_SERVICE) redis-cli ping; \
-	fi
+	$(COMPOSE) exec $(REDIS_SERVICE) redis-cli
 
 shell-redis-prod: ## Подключиться к Redis CLI (Prod)
-	@echo "$(YELLOW)Подключение к Redis (Prod)...$(NC)"
-	@REDIS_PASSWORD=$$(grep '^REDIS_PASSWORD=' .env.production 2>/dev/null | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	if [ -n "$$REDIS_PASSWORD" ]; then \
-		$(COMPOSE_PROD) exec $(REDIS_SERVICE) redis-cli -a "$$REDIS_PASSWORD" ping; \
-	else \
-		$(COMPOSE_PROD) exec $(REDIS_SERVICE) redis-cli ping; \
-	fi
+	$(COMPOSE_PROD) exec $(REDIS_SERVICE) redis-cli
 
-# --- Команды Laravel ---
+# --- Установка ---
 
-setup: ## Полная инициализация проекта с нуля
-	@make build
-	@make up
-	@echo "$(YELLOW)Ожидание готовности PostgreSQL...$(NC)"
-	@$(COMPOSE) exec $(POSTGRES_SERVICE) sh -c 'until pg_isready; do sleep 1; done'
-	@echo "$(YELLOW)Ожидание готовности Redis...$(NC)"
-	@REDIS_PASSWORD=$$(grep '^REDIS_PASSWORD=' .env 2>/dev/null | cut -d '=' -f 2- | tr -d '[:space:]'); \
-	if [ -n "$$REDIS_PASSWORD" ]; then \
-		$(COMPOSE) exec $(REDIS_SERVICE) sh -c "until redis-cli -a '$$REDIS_PASSWORD' ping | grep -q PONG; do sleep 1; done"; \
-	else \
-		$(COMPOSE) exec $(REDIS_SERVICE) sh -c 'until redis-cli ping | grep -q PONG; do sleep 1; done'; \
-	fi
-	@make install-deps
-	@make artisan CMD="key:generate"
-	@make migrate
-	@make permissions
-	@make cleanup-httpd
-	@echo "$(GREEN)✓ Проект готов: http://localhost:$(HTTPD_PORT)$(NC)"
+setup: check-files ## Полная инициализация проекта с нуля
+	$(COMPOSE) build
+	$(COMPOSE) run --rm --no-deps $(APP_SERVICE) composer install
+	@grep -qE '^APP_KEY=.+' .env || $(COMPOSE) run --rm --no-deps $(APP_SERVICE) php artisan key:generate
+	$(COMPOSE) run --rm --no-deps $(NODE_SERVICE) npm install
+	$(COMPOSE) up -d --wait
+	$(COMPOSE) exec $(APP_SERVICE) php artisan storage:link --force
+	@$(MAKE) migrate
+	@printf "$(GREEN)✓ Проект готов: http://localhost:$(APP_PORT)$(NC)\n"
 
-install-deps: ## Установка всех зависимостей (Composer + NPM)
-	@echo "$(YELLOW)Установка зависимостей...$(NC)"
-	@$(MAKE) composer-install
-	@$(MAKE) npm-install
+key: ## Напечатать новый APP_KEY для .env.production
+	@$(COMPOSE) run --rm --no-deps $(APP_SERVICE) php artisan key:generate --show
 
-# --- Команды Composer ---
+# --- Команды Composer и Artisan ---
 
 composer-install: ## Установить зависимости через Composer
-	$(COMPOSE) exec $(PHP_SERVICE) composer install
+	$(COMPOSE) exec $(APP_SERVICE) composer install
 
 composer-update: ## Обновить зависимости через Composer
-	$(COMPOSE) exec $(PHP_SERVICE) composer update
+	$(COMPOSE) exec $(APP_SERVICE) composer update
 
 composer-require: ## Установить пакет через Composer (make composer-require PACKAGE=vendor/package)
-	$(COMPOSE) exec $(PHP_SERVICE) composer require $(PACKAGE)
+	$(COMPOSE) exec $(APP_SERVICE) composer require $(PACKAGE)
 
-composer: ## Запустить команду composer (make composer CMD="install")
-	$(COMPOSE) exec $(PHP_SERVICE) composer $(CMD)
+composer: ## Запустить команду composer (make composer CMD="outdated")
+	$(COMPOSE) exec $(APP_SERVICE) composer $(CMD)
+
+artisan: ## Запустить команду artisan (make artisan CMD="make:model Post -mc")
+	$(COMPOSE) exec $(APP_SERVICE) php artisan $(CMD)
+
+tinker: ## Запустить Laravel Tinker
+	$(COMPOSE) exec $(APP_SERVICE) php artisan tinker
 
 # --- Команды NPM ---
 
 npm-install: ## Установить NPM зависимости
-	$(COMPOSE) exec $(NODE_SERVICE) npm install
+	$(COMPOSE) run --rm --no-deps $(NODE_SERVICE) npm install
+	$(COMPOSE) restart $(NODE_SERVICE)
 
-npm-dev: ## Запустить Vite в режиме разработки (hot reload)
-	$(COMPOSE) exec $(NODE_SERVICE) npm run dev
+npm-require: ## Установить пакет для фронтенда (make npm-require PACKAGE=@vueuse/core)
+	$(COMPOSE) exec $(NODE_SERVICE) npm install $(PACKAGE)
 
-npm-build: ## Собрать фронтенд (внутри Node контейнера)
+npm-build: ## Собрать фронтенд в public/build
 	$(COMPOSE) exec $(NODE_SERVICE) npm run build
 
-# --- Команды Artisan ---
+npm: ## Запустить команду npm (make npm CMD="outdated")
+	$(COMPOSE) exec $(NODE_SERVICE) npm $(CMD)
 
-artisan: ## Запустить команду artisan (make artisan CMD="migrate")
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan $(CMD)
+# --- Миграции ---
 
 migrate: ## Запустить миграции
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan migrate
+	$(COMPOSE) exec $(APP_SERVICE) php artisan migrate
+
+migrate-status: ## Показать, какие миграции выполнены
+	$(COMPOSE) exec $(APP_SERVICE) php artisan migrate:status
 
 rollback: ## Откатить миграции
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan migrate:rollback
+	$(COMPOSE) exec $(APP_SERVICE) php artisan migrate:rollback
 
 fresh: ## Пересоздать базу и запустить сиды
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan migrate:fresh --seed
+	$(COMPOSE) exec $(APP_SERVICE) php artisan migrate:fresh --seed
 
-tinker: ## Запустить Laravel Tinker
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan tinker
+# --- Тесты ---
 
-test-php: ## Запустить тесты PHP (PHPUnit)
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan test
+test: ## Запустить тесты Laravel (PHPUnit)
+	$(COMPOSE) exec $(APP_SERVICE) php artisan test
 
 test-coverage: ## Запустить тесты с покрытием кода
-	$(COMPOSE) exec $(PHP_SERVICE) php artisan test --coverage
+	$(COMPOSE) exec -e XDEBUG_MODE=coverage $(APP_SERVICE) php artisan test --coverage
+
+lint: ## Проверить и исправить стиль кода Laravel (Pint)
+	$(COMPOSE) exec $(APP_SERVICE) vendor/bin/pint
 
 # --- Утилиты ---
 
-permissions: ## Исправить права доступа для Laravel (storage/cache)
-	@echo "$(YELLOW)Исправление прав доступа...$(NC)"
-	$(COMPOSE) exec $(PHP_SERVICE) sh -c "if [ -d storage ]; then chown -R www-data:www-data storage bootstrap/cache && chmod -R ug+rwX storage bootstrap/cache; fi"
-	@echo "$(GREEN)✓ Права доступа исправлены$(NC)"
-
-cleanup-httpd: ## Удалить .htaccess (не нужен при конфиге через httpd.conf)
-	@echo "$(YELLOW)Удаление .htaccess (не используется с Httpd конфигом)...$(NC)"
-	@if [ -f public/.htaccess ]; then \
-		rm public/.htaccess && echo "$(GREEN)✓ .htaccess удален$(NC)"; \
-	else \
-		echo "$(GREEN)✓ .htaccess уже отсутствует$(NC)"; \
-	fi
+permissions: ## Исправить права на storage и bootstrap/cache
+	$(COMPOSE) exec -u root $(APP_SERVICE) chown -R www-data:www-data storage bootstrap/cache
 
 info: ## Показать информацию о проекте
-	@echo "$(YELLOW)Laravel-Httpd-Socket Development Environment$(NC)"
+	@printf "$(YELLOW)Laravel + PHP-FPM + Apache (Unix Socket)$(NC)\n"
 	@echo "======================================"
-	@echo "$(GREEN)Сервисы:$(NC)"
-	@echo "  • PHP-FPM 8.5 (Alpine)"
-	@echo "  • Httpd (Apache) 2.4"
-	@echo "  • PostgreSQL 18.2"
-	@echo "  • Redis 8.6"
-	@echo "  • Queue Worker"
-	@echo "  • Scheduler (cron)"
+	@printf "$(GREEN)Сервисы:$(NC)\n"
+	@echo "  • Apache"
+	@echo "  • Laravel, PHP-FPM 8.5"
+	@echo "  • Node.js 24, Vite (dev only)"
+	@echo "  • Очередь и планировщик"
+	@echo "  • PostgreSQL 18.7"
+	@echo "  • Redis 8.12"
 	@echo "  • pgAdmin 4 (dev only)"
 	@echo ""
-	@echo "$(GREEN)Структура:$(NC)"
-	@echo "  • docker/           - Dockerfiles и конфиги сервисов"
-	@echo "  • .env              - единый файл настроек (Laravel + Docker)"
+	@printf "$(GREEN)Структура:$(NC)\n"
+	@echo "  • docker/   - образы и настройки сервисов"
+	@echo "  • .env      - единый файл настроек (Laravel + Docker)"
 	@echo ""
-	@echo "$(GREEN)Порты:$(NC)"
-	@echo "  • $(HTTPD_PORT) - Httpd (Web Server)"
-	@echo "  • 5432 - PostgreSQL (dev forwarded)"
-	@echo "  • 6379 - Redis (dev forwarded)"
-	@echo "  • 5173 - Vite HMR (dev)"
-	@echo "  • 8080 - pgAdmin (dev only)"
-	@echo "  • Unix Socket - Связь PHP-FPM <-> Httpd"
+	@printf "$(GREEN)Порты:$(NC)\n"
+	@echo "  • $(APP_PORT) - сайт"
+	@echo "  • $(VITE_PORT) - Vite, HMR (dev only)"
+	@echo "  • $(DB_FORWARD_PORT) - PostgreSQL (dev forwarded)"
+	@echo "  • $(REDIS_FORWARD_PORT) - Redis (dev forwarded)"
+	@echo "  • $(PGADMIN_PORT) - pgAdmin (dev only)"
 
 validate: ## Проверить доступность сервисов по HTTP
-	@echo "$(YELLOW)Проверка работы сервисов...$(NC)"
-	@echo -n "Httpd (http://localhost:$(HTTPD_PORT)): "
-	@curl -s -o /dev/null -w "%{http_code}" http://localhost:$(HTTPD_PORT) && echo " $(GREEN)✓$(NC)" || echo " $(RED)✗$(NC)"
-	@echo -n "pgAdmin (http://localhost:8080): "
-	@curl -s -o /dev/null -w "%{http_code}" http://localhost:8080 && echo " $(GREEN)✓$(NC)" || echo " $(RED)✗$(NC)"
-	@echo "$(YELLOW)Статус контейнеров:$(NC)"
+	@printf "$(YELLOW)Проверка работы сервисов...$(NC)\n"
+	@$(call check,Сайт,http://localhost:$(APP_PORT)/)
+	@$(call check,Laravel,http://localhost:$(APP_PORT)/up)
+	@$(call check,Vite,http://localhost:$(VITE_PORT)/@vite/client)
+	@$(call check,pgAdmin,http://localhost:$(PGADMIN_PORT)/misc/ping)
+	@echo ""
+	@printf "$(YELLOW)Статус контейнеров:$(NC)\n"
 	@$(COMPOSE) ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}"
 
 clean: ## Удалить контейнеры и тома
 	$(COMPOSE) down -v
-	@echo "$(RED)! Контейнеры и данные БД удалены$(NC)"
+	@printf "$(RED)! Контейнеры и данные БД удалены$(NC)\n"
 
 clean-all: ## Полная очистка (контейнеры, образы, тома)
-	@echo "$(YELLOW)Полная очистка...$(NC)"
 	$(COMPOSE) down -v --rmi all
-	@echo "$(GREEN)✓ Выполнена полная очистка$(NC)"
+	@printf "$(GREEN)✓ Выполнена полная очистка$(NC)\n"
 
-dev-reset: clean-all build up ## Сброс среды разработки
-	@echo "$(GREEN)✓ Среда разработки сброшена и перезапущена!$(NC)"
+dev-reset: clean-all setup ## Сброс среды разработки
+	@printf "$(GREEN)✓ Среда разработки сброшена и перезапущена!$(NC)\n"
 
 clean-prod: ## Удалить prod контейнеры и тома
 	$(COMPOSE_PROD) down -v
-	@echo "$(RED)! Prod контейнеры и данные БД удалены$(NC)"
+	@printf "$(RED)! Prod контейнеры и данные БД удалены$(NC)\n"
 
 clean-all-prod: ## Полная очистка prod (контейнеры, образы, тома)
-	@echo "$(YELLOW)Полная очистка prod...$(NC)"
 	$(COMPOSE_PROD) down -v --rmi all
-	@echo "$(GREEN)✓ Выполнена полная очистка prod$(NC)"
+	@printf "$(GREEN)✓ Выполнена полная очистка prod$(NC)\n"
 
 prod-reset: clean-all-prod rebuild-prod up-prod ## Сброс prod среды
-	@echo "$(GREEN)✓ Prod среда сброшена и перезапущена!$(NC)"
+	@printf "$(GREEN)✓ Prod среда сброшена и перезапущена!$(NC)\n"
 
 .DEFAULT_GOAL := help
